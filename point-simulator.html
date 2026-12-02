@@ -1,0 +1,280 @@
+<!doctype html>
+<!--
+  ポイント獲得シミュレーター
+  ============================================================
+  ■ できること
+    1. 開始日〜終了日の日数から無料獲得ポイントを計算
+         無料獲得ポイント ＝（日数 × 10pt）＋ 570pt
+    2. 現在の獲得累計ポイント＋無料獲得ポイント＝合算ポイントを、目標ポイントと比べて不足分を表示
+    3. 不足がある場合、追加プラン①〜⑦の組み合わせを提案
+         ・無駄が一番少ない（超過ptが最小）
+         ・購入回数が一番少ない
+         ・一番安い（全プランに価格が入っているとき。これを「おすすめ」として表示）
+       ※追加分は購入合計の一の位を切り捨てて反映（例：57pt購入 → 50pt反映）
+
+  ■ 設定を変えたいとき
+    <script> 冒頭の「設定」ブロックだけを書き換えればOK
+      PLANS   : プラン名・pt・価格（円）
+      PER_DAY : 1日あたりの無料獲得pt
+      BONUS   : 固定で加算される無料獲得pt
+      ROUND   : 追加分の切り捨て単位（10 = 一の位切り捨て）
+      DEF     : 画面を開いたとき／「初期値に戻す」の初期値
+      STORE_KEY : 入力値を保存するブラウザ保存キー（初期値を変えたら番号を上げる）
+
+  ■ 使い方
+    このファイルをブラウザで開くだけで動作します（サーバー不要）。
+    フォントは Google Fonts から読み込みます（オフライン時はシステムフォントで表示）。
+-->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ポイント獲得シミュレーター</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* ---------- カラー（ライト／ダーク） ---------- */
+:root{color-scheme:light dark;--bg:light-dark(#eef1f4,#14171a);--panel:light-dark(#ffffff,#1d2125);--line:light-dark(#d5dbe0,#33393f);--ink:light-dark(#111417,#eef1f4);--sub:light-dark(#5a636c,#9aa4ad);--cur:light-dark(#2b3138,#c9d1d8);--free:light-dark(#1f9e6a,#3cc98e);--buy:light-dark(#2f5fe0,#6f95ff);--red:#e8251a;--redbg:light-dark(#fde8e6,#3a1a18)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+
+/* ---------- ベース ---------- */
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding-block:clamp(24px,4vw,48px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.1;letter-spacing:-.02em;margin:0 0 6px}
+h2{font-size:20px;margin:0 0 4px;letter-spacing:-.01em}
+.lead{color:var(--sub);margin:0 0 24px}
+.grid{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:20px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px}
+.num,.big{font-family:"Inter Tight","Noto Sans JP",sans-serif;font-variant-numeric:tabular-nums}
+.meta{font-size:13px;color:var(--sub)}
+[hidden]{display:none!important}
+
+/* ---------- 入力フォーム ---------- */
+label{display:block;font-size:14px;font-weight:500;margin:0 0 4px}
+.f{margin-bottom:16px}
+input[type=date],input[type=number]{width:100%;font:16px "Inter Tight","Noto Sans JP",sans-serif;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+input:focus{outline:2px solid var(--buy);outline-offset:1px}
+/* iOS Safari で日付欄がカードからはみ出す対策 */
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;min-height:46px;text-align:left}
+input[type=date]::-webkit-date-and-time-value{text-align:left}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.chk{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--sub);margin:-6px 0 16px}
+.chk input{width:18px;height:18px;accent-color:var(--buy)}
+button{font:500 14px "Noto Sans JP",sans-serif;padding:10px 14px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;min-height:44px}
+button:hover{border-color:var(--sub)}
+.err{color:var(--red);font-size:14px;margin:0 0 12px}
+details summary{cursor:pointer;font-size:14px;color:var(--sub);margin-top:16px}
+.pt{width:100%;font-size:14px}
+.pt td{padding:6px 0}
+.pt input{padding:6px 8px;font-size:16px;max-width:120px;text-align:right}
+
+/* ---------- 結果：不足pt・メーター・内訳 ---------- */
+.status{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px 20px;margin-bottom:14px}
+.status .big{font-size:clamp(40px,6vw,64px);font-weight:700;line-height:1;letter-spacing:-.02em;white-space:nowrap}
+.status .big small{font-size:.4em;margin-left:4px}
+.short .big{color:var(--red)}
+.ok .big{color:var(--free)}
+.mbox{position:relative;padding-top:26px;margin-bottom:12px}
+.meter{position:relative;height:56px;border-radius:6px;background:repeating-linear-gradient(135deg,var(--redbg) 0 8px,transparent 8px 14px);border:1px solid var(--line);overflow:hidden;display:flex}
+.meter div{height:100%;transition:width .35s}
+.target{position:absolute;top:-6px;bottom:-6px;width:3px;background:var(--ink)}
+.tlabel{position:absolute;top:-26px;transform:translateX(-50%);font-size:13px;font-weight:700;white-space:nowrap}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--sub)}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+td{padding:8px 0;border-bottom:1px solid var(--line)}
+td:last-child{text-align:right;white-space:nowrap}
+tr.tot td{border-bottom:0;font-weight:700;font-size:17px}
+.calc{color:var(--sub);font-size:13px}
+
+/* ---------- 追加プランの提案 ---------- */
+.plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(15em,1fr));gap:12px;margin-top:14px}
+.plan{border:1px solid var(--line);border-radius:8px;padding:14px}
+.plan.rec{border:2px solid var(--buy)}
+.plan h3{font-size:14px;margin:0 0 8px;color:var(--sub);font-weight:500}
+.plan .big{font-size:28px;font-weight:700}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.chip{background:color-mix(in srgb,var(--buy) 14%,transparent);color:var(--ink);border-radius:4px;padding:3px 8px;font-size:13px;white-space:nowrap}
+.okmsg{padding:16px;border-radius:8px;background:color-mix(in srgb,var(--free) 14%,transparent);margin-top:14px}
+
+/* ---------- スマホ：1列（入力 → 結果 → 提案の順） ---------- */
+@media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.meter div{transition:none}}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <h1>ポイント獲得シミュレーター</h1>
+  <p class="lead">期間中の無料獲得ポイントを足して、目標まであと何pt必要かと、追加プランの組み合わせを出します。</p>
+  <div class="grid">
+
+    <!-- 入力 -->
+    <form class="card" id="form" autocomplete="off">
+      <div class="row2 f">
+        <div><label for="start">開始日</label><input type="date" id="start"></div>
+        <div><label for="end">終了日</label><input type="date" id="end"></div>
+      </div>
+      <label class="chk"><input type="checkbox" id="incl" checked>開始日と終了日の両方を日数に含める</label>
+      <div class="f"><label for="cur">現在の獲得累計ポイント</label><input type="number" id="cur" min="0" step="1" inputmode="numeric"></div>
+      <div class="f"><label for="goal">目標ポイント</label><input type="number" id="goal" min="0" step="1" inputmode="numeric"></div>
+      <p class="err" id="err" hidden></p>
+      <button type="button" id="reset">初期値に戻す</button>
+      <details>
+        <summary>プランの価格（変更できます）</summary>
+        <table class="pt"><tbody id="ptab"></tbody></table>
+      </details>
+    </form>
+
+    <!-- 結果 -->
+    <section class="res">
+      <div class="card">
+        <div class="status" id="status"></div>
+        <div class="mbox"><div class="meter" id="meter"></div><div class="target" id="tline"></div><div class="tlabel num" id="tlab"></div></div>
+        <div class="legend"><span><i style="background:var(--cur)"></i>現在の累計</span><span><i style="background:var(--free)"></i>無料獲得</span><span><i style="background:var(--buy)"></i>おすすめ追加プラン</span><span><i style="background:var(--redbg);border:1px solid var(--red)"></i>不足</span></div>
+        <table style="margin-top:16px"><tbody id="breakdown"></tbody></table>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h2>ポイント追加の提案</h2>
+        <div id="plans"></div>
+      </div>
+    </section>
+
+  </div>
+</div>
+
+<script>
+{
+/* ==================== 設定 ==================== */
+const PLANS=[
+  {n:'①',p:12,  y:170},
+  {n:'②',p:45,  y:470},
+  {n:'③',p:70,  y:770},
+  {n:'④',p:135, y:1400},
+  {n:'⑤',p:285, y:2800},
+  {n:'⑥',p:500, y:4600},
+  {n:'⑦',p:1120,y:10000},
+];
+const PER_DAY=10;   // 1日あたりの無料獲得pt
+const BONUS=570;    // 固定加算の無料獲得pt
+const ROUND=10;     // 追加分の切り捨て単位（10 = 一の位切り捨て）
+const DEF={start:'2026-11-12',end:'2026-11-26',incl:true,cur:3000,goal:4500,price:PLANS.map(p=>p.y)};
+const STORE_KEY='ptsim3';
+
+/* ==================== 共通 ==================== */
+const $=id=>document.getElementById(id);
+const fmt=n=>n.toLocaleString('ja-JP');
+
+/* ==================== 入力値の保存・復元 ==================== */
+let st;
+try{st=Object.assign({},DEF,JSON.parse(localStorage.getItem(STORE_KEY)||'{}'))}catch(e){st={...DEF}}
+
+$('ptab').innerHTML=PLANS.map((p,i)=>`<tr><td>プラン${p.n}　<span class="num">${p.p}pt</span></td><td><input type="number" min="0" step="1" id="price${i}" placeholder="円" aria-label="プラン${p.n}の価格"></td></tr>`).join('');
+
+function fill(){
+  $('start').value=st.start;$('end').value=st.end;$('incl').checked=st.incl;$('cur').value=st.cur;$('goal').value=st.goal;
+  PLANS.forEach((_,i)=>$('price'+i).value=st.price[i]??'');
+}
+function read(){
+  st={start:$('start').value,end:$('end').value,incl:$('incl').checked,cur:$('cur').value,goal:$('goal').value,price:PLANS.map((_,i)=>$('price'+i).value)};
+  try{localStorage.setItem(STORE_KEY,JSON.stringify(st))}catch(e){}
+}
+
+/* ==================== 追加プランの組み合わせ計算 ====================
+   ・各プランは何回でも購入できる前提（無制限ナップサック）
+   ・追加分は購入合計の一の位を切り捨てて反映
+     → 購入合計が「不足分をROUND単位に切り上げた値」以上なら目標達成
+   ・購入合計ptごとに「最少購入回数」と「最安金額」を動的計画法で求める */
+function solve(shortage,prices){
+  const need=Math.ceil(shortage/ROUND)*ROUND;
+  const max=need+PLANS[PLANS.length-1].p;
+  const cnt=new Array(max+1).fill(Infinity),from=new Array(max+1).fill(-1);
+  const cost=new Array(max+1).fill(Infinity),cfrom=new Array(max+1).fill(-1);
+  cnt[0]=0;cost[0]=0;
+  const usePrice=prices.every(v=>v>0);
+  for(let t=1;t<=max;t++)PLANS.forEach((p,i)=>{
+    if(p.p<=t){
+      if(cnt[t-p.p]+1<cnt[t]){cnt[t]=cnt[t-p.p]+1;from[t]=i}
+      if(usePrice&&cost[t-p.p]+prices[i]<cost[t]){cost[t]=cost[t-p.p]+prices[i];cfrom[t]=i}
+    }
+  });
+  const back=(t,fr)=>{const c=PLANS.map(()=>0);while(t>0){c[fr[t]]++;t-=PLANS[fr[t]].p}return c};
+  const pack=(t,fr)=>{const c=back(t,fr);return{total:t,eff:Math.floor(t/ROUND)*ROUND,c,n:c.reduce((a,b)=>a+b,0),yen:usePrice?c.reduce((a,k,i)=>a+k*prices[i],0):null}};
+
+  const out=[];
+  // 無駄が一番少ない：need以上で最小の購入合計
+  let t1=-1;for(let t=need;t<=max;t++)if(cnt[t]<Infinity){t1=t;break}
+  out.push({title:'無駄が一番少ない',sub:'超過ptが最小。同じなら購入回数が少ない組み合わせ',...pack(t1,from)});
+  // 購入回数が一番少ない
+  let t2=need,best=Infinity;for(let t=need;t<=max;t++)if(cnt[t]<best){best=cnt[t];t2=t}
+  out.push({title:'購入回数が一番少ない',sub:'まとめ買い。同じ回数なら超過ptが最小',...pack(t2,from)});
+  // 一番安い（全プランに価格があるときのみ）
+  if(usePrice){let t3=need,b=Infinity;for(let t=need;t<=max;t++)if(cost[t]<b){b=cost[t];t3=t}out.push({title:'一番安い',sub:'入力した価格で合計金額が最小',...pack(t3,cfrom)})}
+  return {out,usePrice};
+}
+
+/* ==================== 画面描画 ==================== */
+function render(){
+  const err=$('err');err.hidden=true;
+
+  // 日数
+  const s=new Date(st.start+'T00:00'),e=new Date(st.end+'T00:00');
+  let days=0;
+  if(isNaN(s)||isNaN(e)){err.textContent='開始日と終了日を入力してください。';err.hidden=false}
+  else{days=Math.round((e-s)/864e5)+(st.incl?1:0);if(days<0){err.textContent='終了日が開始日より前になっています。';err.hidden=false;days=0}}
+
+  // ポイント計算
+  const cur=Math.max(0,Math.floor(+st.cur||0)),goal=Math.max(0,Math.floor(+st.goal||0));
+  const free=days*PER_DAY+BONUS,sum=cur+free,S=goal-sum;   // S > 0 なら不足
+  const prices=st.price.map(v=>+v||0);
+  let rec=null,res=null;
+  if(S>0){res=solve(S,prices);rec=res.out[res.usePrice?2:0]}  // おすすめ：価格ありなら「一番安い」
+
+  // メーター
+  const buy=rec?rec.eff:0;
+  const scale=Math.max(goal,sum+buy,1);
+  const w=v=>(v/scale*100)+'%';
+  $('meter').innerHTML=`<div style="width:${w(cur)};background:var(--cur)"></div><div style="width:${w(free)};background:var(--free)"></div><div style="width:${w(buy)};background:var(--buy)"></div>`;
+  $('tline').style.left=`calc(${w(goal)} - 1.5px)`;
+  $('tlab').style.left=w(goal);
+  const gp=goal/scale*100;  // 目標ラベルが端ではみ出さないよう揃え位置を切替
+  $('tlab').style.transform=gp>70?'translateX(calc(-100% + 2px))':gp<30?'translateX(-2px)':'translateX(-50%)';
+  $('tlab').textContent=`目標 ${fmt(goal)}pt`;
+
+  // 不足／達成
+  const stEl=$('status');
+  stEl.className='status '+(S>0?'short':'ok');
+  stEl.innerHTML=S>0
+    ?`<div><div class="meta">目標まで不足</div><div class="big">${fmt(S)}<small>pt</small></div></div><div class="meta">達成率 <b class="num">${goal?Math.floor(sum/goal*1000)/10:0}%</b></div>`
+    :`<div><div class="meta">目標達成！ 余り</div><div class="big">+${fmt(-S)}<small>pt</small></div></div><div class="meta">追加購入は不要です</div>`;
+
+  // 内訳
+  $('breakdown').innerHTML=`
+    <tr><td>期間の日数</td><td class="num">${fmt(days)}日</td></tr>
+    <tr><td>無料獲得ポイント <span class="calc">（${fmt(days)}日×${PER_DAY}pt＋${BONUS}pt）</span></td><td class="num">${fmt(free)}pt</td></tr>
+    <tr><td>現在の獲得累計ポイント</td><td class="num">${fmt(cur)}pt</td></tr>
+    <tr class="tot"><td>合算ポイント</td><td class="num">${fmt(sum)}pt</td></tr>
+    <tr><td>目標ポイント</td><td class="num">${fmt(goal)}pt</td></tr>`;
+
+  // 追加プランの提案
+  if(S<=0){$('plans').innerHTML=`<div class="okmsg">無料獲得分だけで目標に届きます。追加プランは必要ありません。</div>`;return}
+  $('plans').innerHTML=`<p class="meta" style="margin:0">不足 <b class="num">${fmt(S)}pt</b> を埋める組み合わせ${res.usePrice?'':'（価格を入れると「一番安い」も出ます）'}。追加分は購入合計の一の位を切り捨てて反映されます。</p><div class="plans">`+
+    res.out.map(o=>`<div class="plan${o===rec?' rec':''}"><h3>${o===rec?'おすすめ：':''}${o.title}</h3>
+      <div class="big">${fmt(o.eff)}<small style="font-size:14px">pt 反映</small></div>
+      <div class="chips">${o.c.map((k,i)=>k?`<span class="chip">プラン${PLANS[i].n} ${PLANS[i].p}pt × ${k}</span>`:'').join('')}</div>
+      <div class="meta">購入合計 ${fmt(o.total)}pt → 反映 ${fmt(o.eff)}pt（切り捨て ${o.total-o.eff}pt）</div>
+      <div class="meta">購入 ${o.n}回 ／ 超過 ${fmt(o.eff-S)}pt${o.yen!=null?` ／ 合計 ¥${fmt(o.yen)}`:''}</div>
+      <div class="meta">${o.sub}</div></div>`).join('')+`</div>`;
+}
+
+/* ==================== イベント ==================== */
+$('form').addEventListener('input',()=>{read();render()});
+$('form').addEventListener('submit',e=>e.preventDefault());
+$('reset').addEventListener('click',()=>{st={...DEF,price:PLANS.map(p=>p.y)};fill();read();render()});
+fill();render();
+}
+</script>
+</body>
+</html>
